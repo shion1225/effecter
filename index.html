@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MXR M87 入出力波形可視化</title>
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#101218;
+  --panel:#191d27;
+  --text:#eef2ff;
+  --muted:#aab3c8;
+  --line:#333b4f;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+  background:var(--bg);
+  color:var(--text);
+}
+header{
+  padding:18px 20px;
+  border-bottom:1px solid var(--line);
+  background:#141821;
+}
+h1{font-size:20px;margin:0 0 5px}
+.note{font-size:12px;color:var(--muted)}
+main{
+  max-width:1100px;
+  margin:auto;
+  padding:16px;
+  display:grid;
+  grid-template-columns:300px 1fr;
+  gap:16px;
+}
+.panel{
+  background:var(--panel);
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:14px;
+}
+.controls{display:grid;gap:14px}
+.control label{
+  display:flex;
+  justify-content:space-between;
+  gap:10px;
+  font-size:14px;
+  margin-bottom:5px;
+}
+.control small{
+  display:block;
+  color:var(--muted);
+  font-size:12px;
+  line-height:1.4;
+  margin-top:3px;
+}
+input[type=range]{width:100%}
+.chart h2{font-size:16px;margin:0 0 9px}
+canvas{
+  width:100%;
+  height:480px;
+  background:#0d1016;
+  border-radius:9px;
+  display:block;
+}
+.legend{
+  display:flex;
+  flex-wrap:wrap;
+  gap:14px;
+  margin-top:10px;
+  font-size:12px;
+  color:var(--muted);
+}
+.key{display:flex;align-items:center;gap:6px}
+.swatch{width:22px;height:3px;border-radius:2px}
+.band{width:22px;height:12px;border-radius:2px}
+.metrics{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:8px;
+  margin-top:14px;
+}
+.metric{
+  background:#11151e;
+  border-radius:9px;
+  padding:9px;
+}
+.metric b{display:block;font-size:16px}
+.metric span{font-size:11px;color:var(--muted)}
+.description{
+  margin-top:10px;
+  font-size:12px;
+  line-height:1.6;
+  color:var(--muted);
+}
+@media(max-width:800px){
+  main{grid-template-columns:1fr}
+  canvas{height:390px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>MXR M87 Bass Compressor：入出力波形</h1>
+  <div class="note">単発の山形入力に対するコンプレッサーの応答を、縦軸dBFSで示す教育用近似モデルです。</div>
+</header>
+
+<main>
+<section class="panel">
+  <div class="controls">
+    <div class="control">
+      <label><span>INPUT</span><b id="inputV"></b></label>
+      <input id="input" type="range" min="-12" max="12" step="0.5" value="0">
+      <small>右へ回すほどコンプレッサーへ入る信号が大きくなり、圧縮が深くなります。</small>
+    </div>
+
+    <div class="control">
+      <label><span>OUTPUT</span><b id="outputV"></b></label>
+      <input id="output" type="range" min="-12" max="12" step="0.5" value="0">
+      <small>圧縮後の波形全体を上下方向に拡大・縮小します。</small>
+    </div>
+
+    <div class="control">
+      <label><span>ATTACK</span><b id="attackV"></b></label>
+      <input id="attack" type="range" min="1" max="300" step="1" value="50">
+      <small>入力がしきい値を超えてから、圧縮が目標量へ近づくまでの速さです。</small>
+    </div>
+
+    <div class="control">
+      <label><span>RELEASE</span><b id="releaseV"></b></label>
+      <input id="release" type="range" min="30" max="1200" step="10" value="300">
+      <small>入力が弱くなった後、圧縮が解除されて元へ戻る速さです。</small>
+    </div>
+
+    <div class="control">
+      <label><span>RATIO</span><b id="ratioV"></b></label>
+      <input id="ratio" type="range" min="0" max="3" step="1" value="0">
+      <small>4:1、8:1、12:1、20:1から選択します。</small>
+    </div>
+
+    <div class="control">
+      <label><span>入力ピーク</span><b id="playingV"></b></label>
+      <input id="playing" type="range" min="-18" max="6" step="0.5" value="-3">
+      <small>ベースを弾く強さに相当する入力波形の最大値です。</small>
+    </div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric">
+      <b id="peakGR">0 dB</b>
+      <span>最大ゲインリダクション</span>
+    </div>
+    <div class="metric">
+      <b id="outPeak">0 dBFS</b>
+      <span>出力ピーク</span>
+    </div>
+  </div>
+</section>
+
+<section class="panel chart">
+  <h2>入力波形と出力波形</h2>
+  <canvas id="wave"></canvas>
+
+  <div class="legend">
+    <span class="key"><span class="swatch" style="background:#9aa4b8"></span>入力波形</span>
+    <span class="key"><span class="swatch" style="background:#74b7ff"></span>出力波形</span>
+    <span class="key"><span class="band" style="background:rgba(255,190,95,.28)"></span>ATTACK範囲</span>
+    <span class="key"><span class="band" style="background:rgba(126,219,155,.22)"></span>RELEASE範囲</span>
+    <span class="key"><span class="swatch" style="height:0;border-top:2px dashed #ff6f91;background:none"></span>しきい値</span>
+  </div>
+
+  <div class="description">
+    ATTACK範囲は、入力が圧縮開始しきい値を超えた時点から、設定したATTACK時間までを表示します。
+    RELEASE範囲は、入力がピークを過ぎてしきい値を下回った時点から、設定したRELEASE時間までを表示します。
+    ピンクの点線は圧縮開始のしきい値です。入力波形がこの線を超えると圧縮が始まります。
+    実際のコンプレッサーは区間の終端で突然切り替わるのではなく、指数的に徐々に変化します。
+  </div>
+</section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const ratios = [4, 8, 12, 20];
+const controlIds = ["input","output","attack","release","ratio","playing"];
+
+controlIds.forEach(id => $(id).addEventListener("input", drawAll));
+window.addEventListener("resize", drawAll);
+
+function dbToAmp(db){
+  return Math.pow(10, db / 20);
+}
+function ampToDb(a){
+  return 20 * Math.log10(Math.max(a, 1e-9));
+}
+function resizeCanvas(canvas){
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  return {ctx:canvas.getContext("2d"), w:canvas.width, h:canvas.height, dpr};
+}
+function simulate(){
+  const inputGain = +$("input").value;
+  const outputGain = +$("output").value;
+  const attack = +$("attack").value / 1000;
+  const release = +$("release").value / 1000;
+  const ratio = ratios[+$("ratio").value];
+  const playing = +$("playing").value;
+
+  const sampleRate = 1000;
+  const duration = 2.4;
+  const count = Math.floor(sampleRate * duration);
+  const thresholdDb = -18;
+
+  const start = 0.25;
+  const length = 1.15;
+
+  let detectorEnvelope = 0;
+  let gainReductionDb = 0;
+  const data = [];
+
+  for(let i=0; i<count; i++){
+    const t = i / sampleRate;
+    const u = (t - start) / length;
+    const pulse = (u >= 0 && u <= 1)
+      ? Math.pow(Math.sin(Math.PI * u), 2)
+      : 0;
+
+    const input = dbToAmp(playing + inputGain) * pulse;
+    const detector = Math.abs(input);
+
+    const detectorTime = detector > detectorEnvelope ? attack : release;
+    const detectorCoeff = Math.exp(-1 / (sampleRate * detectorTime));
+    detectorEnvelope =
+      detectorCoeff * detectorEnvelope +
+      (1 - detectorCoeff) * detector;
+
+    const levelDb = ampToDb(detectorEnvelope);
+    const targetReductionDb = levelDb > thresholdDb
+      ? (thresholdDb + (levelDb - thresholdDb) / ratio) - levelDb
+      : 0;
+
+    const gainTime = targetReductionDb < gainReductionDb ? attack : release;
+    const gainCoeff = Math.exp(-1 / (sampleRate * gainTime));
+    gainReductionDb =
+      gainCoeff * gainReductionDb +
+      (1 - gainCoeff) * targetReductionDb;
+
+    const output = input * dbToAmp(gainReductionDb + outputGain);
+    data.push({t, input, output, gainReductionDb});
+  }
+
+  return {
+    data,
+    duration,
+    thresholdDb,
+    inputGain,
+    outputGain,
+    attack,
+    release,
+    playing
+  };
+}
+
+function getRanges(sim){
+  const thresholdAmp = dbToAmp(sim.thresholdDb);
+  const inputData = sim.data;
+
+  let attackStart = null;
+  let releaseStart = null;
+  let peakIndex = 0;
+  let peakValue = -Infinity;
+
+  inputData.forEach((p, i) => {
+    if(p.input > peakValue){
+      peakValue = p.input;
+      peakIndex = i;
+    }
+  });
+
+  for(let i=0; i<inputData.length; i++){
+    if(inputData[i].input >= thresholdAmp && attackStart === null){
+      attackStart = inputData[i].t;
+      break;
+    }
+  }
+
+  for(let i=peakIndex; i<inputData.length; i++){
+    if(inputData[i].input < thresholdAmp){
+      releaseStart = inputData[i].t;
+      break;
+    }
+  }
+
+  return {
+    attackStart,
+    attackEnd: attackStart === null ? null : Math.min(sim.duration, attackStart + sim.attack),
+    releaseStart,
+    releaseEnd: releaseStart === null ? null : Math.min(sim.duration, releaseStart + sim.release)
+  };
+}
+
+function drawAxes(ctx, w, h, dpr, duration, minDb, maxDb){
+  ctx.strokeStyle = "#30384a";
+  ctx.lineWidth = 1 * dpr;
+  ctx.beginPath();
+
+  const dbTicks = [-60, -48, -36, -24, -12, 0];
+
+  dbTicks.forEach(db => {
+    const y = h - ((db - minDb) / (maxDb - minDb)) * (h * 0.86) - h*0.07;
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  });
+
+  for(let i=1; i<7; i++){
+    const x = w * i / 7;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, h);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = "#8f9ab3";
+  ctx.font = `${11*dpr}px system-ui`;
+
+  dbTicks.forEach(db => {
+    const y = h - ((db - minDb) / (maxDb - minDb)) * (h * 0.86) - h*0.07;
+    ctx.fillText(`${db} dB`, 7*dpr, y - 5*dpr);
+  });
+
+  for(let i=0; i<=6; i++){
+    const t = duration * i / 6;
+    const x = w * i / 6;
+    ctx.fillText(`${t.toFixed(1)} s`, x + 4*dpr, h - 8*dpr);
+  }
+
+  ctx.save();
+  ctx.translate(13*dpr, h/2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillText("レベル (dBFS)", 0, 0);
+  ctx.restore();
+}
+
+function drawBand(ctx, w, h, duration, start, end, fill, stroke, label, dpr){
+  if(start === null || end === null || end <= start) return;
+
+  const x1 = start / duration * w;
+  const x2 = end / duration * w;
+
+  ctx.fillStyle = fill;
+  ctx.fillRect(x1, 0, x2-x1, h);
+
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.2*dpr;
+  ctx.setLineDash([6*dpr,5*dpr]);
+
+  ctx.beginPath();
+  ctx.moveTo(x1, 0);
+  ctx.lineTo(x1, h);
+  ctx.moveTo(x2, 0);
+  ctx.lineTo(x2, h);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = stroke;
+  ctx.font = `bold ${12*dpr}px system-ui`;
+  ctx.fillText(label, x1 + 7*dpr, 20*dpr);
+}
+
+function drawThresholdLine(ctx, w, h, minDb, maxDb, thresholdDb, dpr){
+  const y = h - ((thresholdDb - minDb) / (maxDb - minDb)) * (h * 0.86) - h*0.07;
+
+  ctx.strokeStyle = "#ff6f91";
+  ctx.lineWidth = 1.6*dpr;
+  ctx.setLineDash([8*dpr,6*dpr]);
+  ctx.beginPath();
+  ctx.moveTo(0, y);
+  ctx.lineTo(w, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const label = `THRESHOLD ${thresholdDb} dBFS`;
+  ctx.font = `bold ${12*dpr}px system-ui`;
+  const padX = 7*dpr;
+  const padY = 4*dpr;
+  const textWidth = ctx.measureText(label).width;
+  const boxX = w - textWidth - padX*2 - 8*dpr;
+  const boxY = Math.max(4*dpr, y - 24*dpr);
+
+  ctx.fillStyle = "rgba(13,16,22,.88)";
+  ctx.fillRect(boxX, boxY, textWidth + padX*2, 20*dpr);
+  ctx.fillStyle = "#ff6f91";
+  ctx.fillText(label, boxX + padX, boxY + 14*dpr);
+}
+
+function drawWave(){
+  const sim = simulate();
+  const ranges = getRanges(sim);
+  const canvas = $("wave");
+  const {ctx,w,h,dpr} = resizeCanvas(canvas);
+
+  ctx.clearRect(0,0,w,h);
+
+  const minDb = -60;
+  const maxDb = 0;
+
+  drawAxes(ctx,w,h,dpr,sim.duration,minDb,maxDb);
+  drawThresholdLine(ctx,w,h,minDb,maxDb,sim.thresholdDb,dpr);
+
+  drawBand(
+    ctx,w,h,sim.duration,
+    ranges.attackStart,ranges.attackEnd,
+    "rgba(255,190,95,.18)",
+    "#ffbe5f",
+    `ATTACK ${(sim.attack*1000).toFixed(0)} ms`,
+    dpr
+  );
+
+  drawBand(
+    ctx,w,h,sim.duration,
+    ranges.releaseStart,ranges.releaseEnd,
+    "rgba(126,219,155,.15)",
+    "#7edb9b",
+    `RELEASE ${(sim.release*1000).toFixed(0)} ms`,
+    dpr
+  );
+
+  function drawLine(key, color, width){
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width*dpr;
+    ctx.beginPath();
+
+    sim.data.forEach((p,i) => {
+      const x = p.t / sim.duration * w;
+      const db = Math.max(minDb, Math.min(maxDb, ampToDb(Math.abs(p[key]))));
+      const y = h - ((db - minDb) / (maxDb - minDb)) * (h * 0.86) - h*0.07;
+      if(i===0) ctx.moveTo(x,y);
+      else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+  }
+
+  drawLine("input", "#9aa4b8", 2);
+  drawLine("output", "#74b7ff", 2.4);
+
+  const peakGR = Math.min(...sim.data.map(p => p.gainReductionDb));
+  const outPeak = Math.max(...sim.data.map(p => Math.abs(p.output)));
+
+  $("peakGR").textContent = `${peakGR.toFixed(1)} dB`;
+  $("outPeak").textContent = `${ampToDb(outPeak).toFixed(1)} dBFS`;
+}
+
+function drawAll(){
+  $("inputV").textContent =
+    `${+$("input").value > 0 ? "+" : ""}${$("input").value} dB`;
+  $("outputV").textContent =
+    `${+$("output").value > 0 ? "+" : ""}${$("output").value} dB`;
+  $("attackV").textContent = `${$("attack").value} ms`;
+  $("releaseV").textContent = `${$("release").value} ms`;
+  $("ratioV").textContent = `${ratios[+$("ratio").value]}:1`;
+  $("playingV").textContent = `${$("playing").value} dBFS`;
+  drawWave();
+}
+
+drawAll();
+</script>
+</body>
+</html>
